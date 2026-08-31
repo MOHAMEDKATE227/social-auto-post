@@ -1,0 +1,139 @@
+// ===================================================================
+// Social Auto Post - Prisma Schema
+// -------------------------------------------------------------------
+// NOTE: Ce bac à sable utilise SQLite. Pour passer à MySQL/WampServer
+// sur Windows, changez simplement:
+//   datasource db { provider = "mysql"  url = env("DATABASE_URL") }
+// et mettez dans .env:
+//   DATABASE_URL="mysql://root:@localhost:3306/social_auto_post"
+// (voir le guide à la fin de la conversation).
+// Tous les types ci-dessous sont compatibles MySQL.
+// ===================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------------
+// Utilisateurs & Authentification
+// -------------------------------------------------------------------
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  name         String?
+  passwordHash String
+  avatarUrl    String?
+  timezone     String         @default("Europe/Paris")
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  accounts      SocialAccount[]
+  posts         Post[]
+  logs          PostLog[]
+  notifications Notification[]
+}
+
+// -------------------------------------------------------------------
+// Comptes sociaux connectés (architecture extensible)
+// provider: facebook | whatsapp | instagram | telegram
+// -------------------------------------------------------------------
+model SocialAccount {
+  id               String   @id @default(cuid())
+  userId           String
+  provider         String   // facebook | whatsapp | instagram | telegram
+  displayName      String
+  providerAccountId String? // identifiant côté provider (page FB, numéro WA...)
+  accessToken      String?
+  refreshToken     String?
+  tokenExpiresAt   DateTime?
+  scope            String?
+  isConnected      Boolean  @default(false)
+  metadata         String?  // JSON sérialisé (infos page, phone_id, etc.)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, provider])
+}
+
+// -------------------------------------------------------------------
+// Publications
+// type: text | image | video | image_text | video_text
+// recurrence: none | daily | weekly
+// status: draft | scheduled | publishing | published | failed
+// -------------------------------------------------------------------
+model Post {
+  id             String   @id @default(cuid())
+  userId         String
+  title          String
+  type           String   // text | image | video | image_text | video_text
+  caption        String?  // texte associé
+  mediaUrls      String?  // JSON: ["/uploads/xxx.jpg", ...]
+  targetAccounts String?  // JSON: ["accId1","accId2"]
+
+  scheduledAt    DateTime? // date+heure de publication (récurrence unique)
+  recurrence     String   @default("none") // none | daily | weekly
+  recurrenceDays String?  // CSV des jours (0=dim..6=sam) pour weekly
+  recurrenceTime String?  // "HH:mm" pour daily/weekly
+
+  status         String   @default("draft") // draft|scheduled|publishing|published|failed
+  publishedAt    DateTime?
+  errorMessage   String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logs          PostLog[]
+  notifications Notification[]
+
+  @@index([userId])
+  @@index([userId, status])
+  @@index([scheduledAt])
+}
+
+// -------------------------------------------------------------------
+// Historique des publications (une entrée par tentative)
+// -------------------------------------------------------------------
+model PostLog {
+  id          String    @id @default(cuid())
+  postId      String
+  userId      String
+  provider    String    // facebook | whatsapp | ...
+  status      String    // published | failed
+  message     String?
+  publishedAt DateTime  @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([postId])
+}
+
+// -------------------------------------------------------------------
+// Notifications in-app
+// type: success | error | info
+// -------------------------------------------------------------------
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String?
+  type      String   // success | error | info
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post? @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+}
